@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<!-- Goblindustry, version 1.30. Bibliothèques : three.js r128 et PeerJS 1.5.4 (licence MIT) ; polices : SIL Open Font License 1.1 ; emojis des cartes : Twemoji (CC BY 4.0). Les textes des licences sont à la fin de ce fichier. -->
+<!-- Goblindustry, version 1.31. Bibliothèques : three.js r128 et PeerJS 1.5.4 (licence MIT) ; polices : SIL Open Font License 1.1 ; emojis des cartes : Twemoji (CC BY 4.0). Les textes des licences sont à la fin de ce fichier. -->
 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3129,6 +3129,7 @@ window.DONNEES = {
       sac: { code: 'KeyI', groupe: 'ecrans', picto: 'besace' },
       arbre: { code: 'KeyT', groupe: 'ecrans', picto: 'totem' },
       bilan: { code: 'Tab', groupe: 'ecrans', picto: 'etoile', maintenue: true },
+      carnet: { code: 'KeyK', groupe: 'ecrans', picto: 'amulette' }, // T-163 : le carnet des trouvailles (jeu/farm/ecran.js) ; dans la table, il se voit et se change à l'écran des touches
       personnage: { code: '', groupe: 'ecrans', picto: 'gobelin', cache: true }, // v1.14 : on choisit au lobby, plus pendant la partie
       dev: { code: 'KeyJ', groupe: 'dev', picto: 'engrenage' },
     },
@@ -3801,7 +3802,7 @@ window.DONNEES = {
         haut: 'Avancer', gauche: 'Aller à gauche', bas: 'Reculer', droite: 'Aller à droite', sauter: 'Sauter ; près d\'un chariot : monter dedans, en descendre', ruee: 'La ruée (un élan)',
         interagir: 'Interagir : coffre, établi, totem, machines, chariot (le pousser, le lâcher ; maintenue : le sortir des rails), aiguillage, objets', pincer: 'Pincer la mèche du Fagot (près de lui, quand l\'étincelle passe dans le vert)',
         ping: 'Un ping là où vise la souris (maintenue : la roue des pings)', repondre: 'Répondre « J\'arrive ! » au dernier ping', puits: 'Poser le puits de mine ; au coffre, basculer le chariot', torche: 'Fabriquer une torche (un charbon du sac)', rails: 'Poser des rails en marchant (maintenue) ; avec un clic, là où vise la souris ; clic droit : en retirer un', rempart: 'Poser un rempart', catapulte: 'Poser une catapulte',
-        tunnel: 'Poser une entrée de tunnel', sac: 'Ouvrir le sac', arbre: 'L\'arbre de la tribu', bilan: 'Le bilan de la tribu (tant qu\'on tient la touche)', personnage: 'Changer de gobelin',
+        tunnel: 'Poser une entrée de tunnel', sac: 'Ouvrir le sac', arbre: 'L\'arbre de la tribu', bilan: 'Le bilan de la tribu (tant qu\'on tient la touche)', carnet: 'Le carnet des trouvailles', personnage: 'Changer de gobelin',
         dev: 'Le panneau de développement',
       },
       fixes: {
@@ -4472,7 +4473,7 @@ window.DONNEES.textes.reliques = {
 'use strict';
 (function () {
   const D = window.DONNEES;
-  D.version = { numero: '1.30', nom: 'bêta', adresse: '' };
+  D.version = { numero: '1.31', nom: 'bêta', adresse: '' };
   const dev = !window.VERSION_PUBLIQUE || new URLSearchParams(location.search).has('dev');
   D.version.dev = dev;
   if (!dev) {
@@ -5385,7 +5386,9 @@ window.Etat = (() => {
   }
   // Ce qui s'est passé depuis la dernière lecture : jeu.js en tire les effets, les sons et les messages, puis vide la file.
   const evenements = [];
-  const emettre = (type, d) => { evenements.push(Object.assign({ type }, d)); };
+  // T-163 : des modules de règles se branchent sur la partie (jeu/farm/regles.js) : nouvelle partie, pas de temps, événements, reprise, copains.
+  const greffons = [], brancher = g => { greffons.push(g); };
+  const emettre = (type, d) => { const e = Object.assign({ type }, d); evenements.push(e); for (const g of greffons) if (g.entendre) g.entendre(e); };
 
   // ---------- État du jeu ----------
   const etat = {
@@ -10407,6 +10410,7 @@ window.Etat = (() => {
   function cibleIA(j) {
     const ia = j.ia, dispersion = fabrique(j) ? 0 : JO.dispersion, ici = caseDe(j);
     parcours(ia.champ, i => i === ici, ia.sansPeur > partie.temps ? passe : passeSur, INF);
+    const attraits = new Map(); for (const g of greffons) if (g.attraitsIA) for (const [i, v] of g.attraitsIA(j)) attraits.set(i, Math.max(attraits.get(i) || 0, v)); // T-163
     let best = -1, bd = INF;
     for (let i = N; i < NN - N; i++) {
       // v1.10 : il laisse les coffres qu'il ne peut pas encore ouvrir (la géode avant la pioche du palier V, le bavard sans de quoi
@@ -10414,7 +10418,7 @@ window.Etat = (() => {
       const t = etat.type[i] === TRESOR ? tresorEn(i) : null, coffre = !!t && !t.ouvert && ouvrableParIA(t, j);
       if (!(cassable(i) || coffre) || abandonne(ia, i) || !visible(i) || !bordeVide(i) || !DIRS.some(k => ia.champ[i + k] < INF)) continue;
       const [cx, cy] = centreCase(i);
-      let score = Math.hypot(cx - j.x, cy - j.y) - (coffre ? D.joueurAuto.attraitCoffre : 0) - (dispersion ? 0 : etat.anneau[i] * D.joueurAuto.attraitFond);
+      let score = Math.hypot(cx - j.x, cy - j.y) - (coffre ? D.joueurAuto.attraitCoffre : 0) - (dispersion ? 0 : etat.anneau[i] * D.joueurAuto.attraitFond) - (attraits.get(i) || 0); // T-163 : les os, le mur battu
       if (dispersion) {
         let ecart = Math.abs(Math.atan2(cy - CX, cx - CX) - ia.direction) % TAU;
         if (ecart > Math.PI) ecart = TAU - ecart;
@@ -10612,6 +10616,7 @@ window.Etat = (() => {
     departChariots(); // v1.4 : un chariot près du coffre, des rails en poche
     calculerLumiere(true);
     calculerFlux();
+    for (const g of greffons) if (g.nouvellePartie) g.nouvellePartie(); // T-163
     fluxSale = lumiereSale = false;
   }
 
@@ -10648,6 +10653,7 @@ window.Etat = (() => {
     majReveil(dt);
     majGobelins(dt);
     majBiomes(dt);
+    for (const g of greffons) if (g.maj) g.maj(dt); // T-163
   }
 
   // ---------- Le cœur de cristal (v1.5, T-064 : lab 04, corrigé par Maxence) ----------
@@ -10830,6 +10836,7 @@ window.Etat = (() => {
     reliques.length = 0; if (s.reliques) reliques.push(...copie(s.reliques)); else migrerBeta(); // bêta (T-153)
     migrerTribu(s); // v1.10 : une sauvegarde d'avant l'arbre de la tribu
     focus = copie(s.focus);
+    for (const g of greffons) if (g.importer) g.importer(); // T-163
     fluxSale = lumiereSale = true;
     forcerChamps();
     evenements.length = 0;
@@ -11022,6 +11029,7 @@ window.Etat = (() => {
     copainProche, falaises, panneaux, falaiseEn, presDuVide, lieuEn, // v1.6 : les crevasses (lab 05 du monde) ; v1.12 : le bord du vide, le nom du lieu
     sols, // v1.12 : ce qui est jeté par terre (la dynamite), pour le dessin
     exporter, importer,
+    brancher, // T-163 : les modules de règles (jeu/farm/regles.js)
     // v1.10 (T-086) : l'arbre de la tribu, l'établi qui fabrique, le sac à la charge, le coffre où l'on se sert
     ameliorer, niveauArbre, effetArbre, prixArbre, etatNoeud, noeudOuvert, niveauPioche, totem, presTotem, NOEUDS, FABRIQUES,
     prixRecette, etatRecette, recetteFaite, prixEncore, chargeSac, libreSac, ralentiSac, POIDS, prendreAuCoffre, remettreAuCoffre, presCoffre,
@@ -11035,6 +11043,328 @@ window.Etat = (() => {
     prixRails, prixChariot, poserRail, retirerRail, monterChariot, sortirChariot, basculerChariot, prendreRails, fabriquerChariot,
     get distCamp() { return distCamp; },
   };
+})();
+
+</script>
+<script>
+// T-163 : farmer ensemble et découvrir (lab « Farmer ensemble », T-156, les trois choisies par Maxence le 13/12).
+// Les bêtes endormies, le carnet des trouvailles, la battue, et l'écho commun. Règles : farm/regles.js ; dessin : farm/vue.js ; écran : farm/ecran.js.
+'use strict';
+window.DONNEES.farm = {
+  actif: true, // faux : la partie se joue sans les bêtes, le carnet ni la battue (pour comparer)
+  // ---------- L'écho : quand un gobelin trouve, une marque le montre aux autres, et toute la tribu court plus vite un moment ----------
+  echo: { vitesse: 0.35, duree: 10 },
+
+  // ---------- Les bêtes endormies : deux par biome, prises dans la roche ; des empreintes y mènent ----------
+  betes: {
+    parBiome: 2,
+    // Où dormir : tout le squelette dans son biome, à au moins « depuisCamp » cases du centre, loin des salles (« marge » cases en plus de leur rayon)
+    // et à « ecart » cases au moins d'une autre bête ; les cases autour des os sont de la roche pleine.
+    depuisCamp: 11, marge: 3, ecart: 14, essais: 1500,
+    // Un os est pris dans une roche « durete » fois plus dure que celle de son anneau.
+    durete: 8,
+    // L'aide : chaque gobelin de plus à moins de « rayon » cases des os ajoute « aide » à la force de chacun (au plus « aideMax »).
+    aide: 0.5, aideMax: 1.5, rayon: 5.5,
+    // Les empreintes : casser un bloc à moins de « portee » cases d'une bête pas encore vue en découvre parfois une, tournée vers elle.
+    traces: { portee: 12, chance: 0.3, ecart: 1.8, max: 16 },
+    picto: 'crane', // à l'écran de fin
+    reveil: 3.2, // secondes : la bête s'éveille, puis donne son pouvoir
+    // Les copains joués par l'ordinateur viennent creuser les os qu'ils voient (à moins de « portee » cases) : « attrait » cases de moins sur leur choix.
+    ia: { portee: 22, attrait: 8 },
+    dessin: { os: '#f4ecda', osLueur: '#4a3b28', eveil: '#ffd27a', eveilLueur: '#ff8f2e', trace: '#ffcb6b', noir: '#140d0a', braise: '#ff9a3a' },
+    // u : le long du corps (la tête devant, loin du camp) ; v : sur le côté ; en cases. t : la sorte d'os ; k : sa taille ; r : son angle (degrés).
+    // Les pouvoirs valent quelques niveaux de l'arbre de la tribu (le pas : +2,5 % par niveau ; la bouchée : +4 %).
+    liste: [
+      { id: 'ver', couche: 0, nom: 'Le Grand Ver', pouvoir: 'La grande gueule', effet: 'large', valeur: 0.1, texte: 'Toute la tribu creuse plus large', ondule: true,
+        os: [['queue', -4.4, 0], ['vert', -3.5, 0.5, 0.6], ['vert', -2.6, 0.75, 0.72], ['vert', -1.7, 0.6, 0.82], ['vert', -0.8, 0.05, 0.92], ['vert', 0.1, -0.5, 1], ['vert', 1.0, -0.75, 1], ['vert', 1.9, -0.6, 1], ['vert', 2.8, -0.15, 0.95], ['craneVer', 4.0, 0.1, 1.15]] },
+      { id: 'taupe', couche: 0, nom: 'La Taupe-montagne', pouvoir: 'Les grandes griffes', effet: 'cadence', valeur: 0.06, texte: 'Toute la tribu pioche plus vite',
+        os: [['queue', -3.1, 0, 0.9], ['patte', -1.7, 1.5, 0.95, 70], ['patte', -1.7, -1.5, 0.95, -70], ['vert', -1.9, 0, 1], ['vert', -0.9, 0, 1.15], ['vert', 0.1, 0, 1.2], ['vert', 1.1, 0, 1.05], ['patte', 1.5, 1.8, 1.3, 50], ['patte', 1.5, -1.8, 1.3, -50], ['craneTaupe', 2.5, 0, 1.15]] },
+      { id: 'souris', couche: 1, nom: 'La Reine chauve-souris', pouvoir: 'Les pieds légers', effet: 'vitesse', valeur: 0.06, texte: 'Toute la tribu court plus vite',
+        os: [['queue', -1.9, 0, 0.7], ['vert', -0.8, 0, 0.75], ['vert', 0.1, 0, 0.85], ['aile', 0.7, 1.2, 1, 75], ['aile', 0.7, -1.2, 1, -75], ['aile', 0.6, 2.7, 1, 105], ['aile', 0.6, -2.7, 1, -105], ['doigts', -0.4, 3.5, 1, 165], ['doigts', -0.4, -3.5, 1, -165], ['craneSouris', 1.5, 0, 1]] },
+      { id: 'serpent', couche: 1, nom: 'Le Serpent de verre', pouvoir: 'Le grand ventre', effet: 'sac', valeur: 0.12, texte: 'Les sacs de la tribu portent plus', ondule: true,
+        os: [['queue', -5.2, 0.3, 0.7], ['vert', -4.3, -0.4, 0.55], ['vert', -3.4, -0.8, 0.62], ['vert', -2.5, -0.5, 0.7], ['vert', -1.6, 0.2, 0.76], ['vert', -0.7, 0.8, 0.8], ['vert', 0.2, 0.9, 0.82], ['vert', 1.1, 0.4, 0.82], ['vert', 2.0, -0.2, 0.8], ['vert', 2.9, -0.4, 0.78], ['craneSerpent', 4.0, -0.2, 1]] },
+      { id: 'dragon', couche: 2, nom: 'Le Dragon de braise', pouvoir: 'Le souffle de braise', effet: 'degats', valeur: 0.12, texte: 'Les pioches de la tribu frappent plus fort',
+        os: [['queue', -4.6, 0, 1], ['vert', -3.6, 0, 0.7], ['vert', -2.7, 0, 0.8], ['vert', -1.8, 0, 0.95], ['aile', -0.9, 1.4, 1.1, 80], ['aile', -0.9, -1.4, 1.1, -80], ['doigts', -1.4, 3.0, 1.2, 150], ['doigts', -1.4, -3.0, 1.2, -150], ['vert', -0.8, 0, 1.05], ['patte', 0.4, 1.4, 1, 60], ['patte', 0.4, -1.4, 1, -60], ['vert', 0.3, 0, 1.05], ['craneDragon', 1.9, 0, 1.15]] },
+      { id: 'crabe', couche: 2, nom: 'Le Crabe de lave', pouvoir: 'La carapace', effet: 'regen', valeur: 0.5, texte: 'Les gobelins de la tribu guérissent plus vite',
+        os: [['carapace', 0, 0, 1.2], ['patte', -0.6, 1.5, 0.9, 100], ['patte', 0, 1.7, 0.9, 85], ['patte', 0.6, 1.5, 0.9, 70], ['patte', -0.6, -1.5, 0.9, -100], ['patte', 0, -1.7, 0.9, -85], ['patte', 0.6, -1.5, 0.9, -70], ['pince', 1.9, 1.1, 1.1, 30], ['pince', 1.9, -1.1, 1.1, -30], ['craneCrabe', 1.3, 0, 0.9]] },
+    ],
+  },
+
+  // ---------- Le carnet des trouvailles : casser un bloc sort parfois un vieil objet, trois fois plus quand on mine côte à côte ----------
+  carnet: {
+    chance: 0.005, ensemble: 3, rayon: 3.5, duree: 3, // par bloc cassé ; ×« ensemble » si un autre gobelin a frappé à moins de « rayon » cases depuis « duree » secondes
+    touche: 'KeyK', // repli seulement : la touche du carnet se règle dans D.touches.actions.carnet (l'écran des touches, T-160)
+    // Une page par biome : ses objets ne sortent que de la roche de ce biome. Finie, elle donne son bonus à toute la tribu.
+    pages: [
+      { id: 'argile', nom: 'La chambre du premier gobelin', effet: 'sac', valeur: 0.08, bonus: 'Les sacs de la tribu portent 8 % de plus',
+        objets: [['bonnet', 'Le bonnet de l’ancêtre', 'Il sent encore la soupe.'], ['chaise', 'La chaise du chef', 'Trois pieds. Il tombait souvent.'], ['horloge', 'L’horloge menteuse', 'Elle dit toujours « pause ».'], ['lit', 'Le lit de cailloux', 'Le plus confortable de la tribu.']] },
+      { id: 'cristal', nom: 'Les bijoux de la reine', effet: 'vitesse', valeur: 0.05, bonus: 'Toute la tribu court 5 % plus vite',
+        objets: [['couronne', 'La couronne trop grande', 'Elle servait aussi de marmite.'], ['amulette', 'L’amulette qui ronfle', 'Elle dort depuis mille ans.'], ['saphir', 'La larme de la reine', 'Elle pleurait en bleu.'], ['idole', 'Le portrait du roi', 'Pas très ressemblant.']] },
+      { id: 'magma', nom: 'Le goûter du dragon', effet: 'degats', valeur: 0.08, bonus: 'Les pioches de la tribu frappent 8 % plus fort',
+        objets: [['oeuf', 'L’œuf encore chaud', 'Il a bougé ?'], ['champignon', 'Le champignon grillé', 'Juste à point.'], ['crane', 'L’invité du goûter', 'Il n’a pas fini son assiette.'], ['marteau', 'Le casse-noix', 'Pour de très grosses noix.']] },
+    ],
+  },
+
+  // ---------- La battue : frapper le même mur à plusieurs remplit une jauge ; pleine, le mur s'écroule et montre ce qu'il cachait ----------
+  battue: {
+    // Chaque coup ajoute parCoup[n − 1], n gobelins frappant le même mur depuis moins de « duree » secondes. Le premier mur demande « but » points,
+    // chacun des suivants « hausse » de plus (au plus « butMax »). Seul, ça marche aussi, en bien plus lent.
+    but: 42, hausse: 15, butMax: 160, parCoup: [0.3, 0.75, 0.95, 1.15], rayon: 2.6, duree: 1.4, retombe: 5, tremble: 0.7, montre: 6, // la jauge se montre au-delà de « montre » points
+    osLoin: 4.5, // cases autour d'un os pas encore dégagé où la battue se tait (on y dégage une bête)
+    marge: 2, // cases autour d'un lieu, d'un camp ou d'une relique où la battue se tait
+    trou: 2.3, avance: 1.9, filon: 7, pierres: [160, 320, 700],
+    ordre: ['pierres', 'filon', 'coffre', 'dormeur'],
+    ia: { attrait: 3 },
+  },
+
+  textes: {
+    trace: 'Une empreinte !', traceSous: 'Elle pointe vers quelque chose.', vue: 'Un os dépasse de la roche !', vueSous: 'Une bête dort là-dessous.', nom: 'C’est {nom} !', nomSous: 'Encore {n} os à dégager.',
+    fiche: 'Une bête endormie', degager: 'Un os dépasse de la roche : dégage-le, il y en a d’autres autour.', inconnue: 'Quelle bête ?', os: '{n} os sur {t}', chercher: 'Creusez : des empreintes mènent aux bêtes.', suivre: 'Suivez les empreintes : elles pointent vers la bête.', aide: 'À {n} dessus : coups ×{k}', pouvoirs: 'Pouvoirs de la tribu', pouvoirDe: '{pouvoir} : le pouvoir de la tribu',
+    objet: '{qui} : {nom}', page: 'La page est complète !', carnet: 'Le carnet', surTotal: 'sur {t} trouvailles', flair: 'Côte à côte : ×3 trouvailles', seul: 'Mine à côté d’un copain : ×3 trouvailles', ouvrir: 'K : le carnet', fermer: 'Fermer (K)', toi: 'Tu as trouvé', autre: '{nom} a trouvé', inconnu: 'Pas encore trouvé', lieu: ['Cavernes d’argile', 'Grottes de cristal', 'Profondeurs de magma'],
+    cachettes: { coffre: ['Une cachette !', 'Un coffre attendait derrière le mur.'], filon: ['Un beau filon !', 'Il brille tout autour.'], dormeur: ['Un gobelin endormi !', 'Il dormait dans la pierre : il rejoint la tribu.'], pierres: ['Un vieux tas de pierres !', 'Servez-vous.'] },
+    seulJauge: 'Seul', craque: 'Ça craque !', journal: { bete: 'Bête déterrée : {nom}', page: 'Page du carnet : {nom}', mur: 'Premier mur tombé en battue' },
+    bulles: { venir: ['J’arrive !', 'Attends-moi !', 'Oh !', 'Par là ?'], trouve: ['Ici !', 'Regardez !', 'Hé, venez !'], joie: ['Ouais !', '♥', 'Ha ha !'] },
+  },
+};
+
+</script><!-- T-163 : farmer ensemble (les bêtes endormies, le carnet, la battue) : les règles, branchées avant le jeu -->
+<script>
+// T-163 : les règles de « farmer ensemble » (le lab T-156, les trois mécaniques choisies par Maxence le 13/12) : les bêtes endormies,
+// le carnet des trouvailles, la battue, et l'écho commun. Branché sur les règles par Etat.brancher (etat.js) : nouvelle partie, pas de
+// temps, événements, reprise d'une sauvegarde, choix des copains joués par l'ordinateur.
+// Tout l'état vit dans partie.farm (des objets simples) : il part avec la sauvegarde et chez les autres joueurs, sans rien de plus.
+// Seul l'hôte fait tourner ces règles ; les autres reçoivent partie.farm et les événements (farm*), que farm/vue.js et farm/ecran.js dessinent.
+// Les pouvoirs et les bonus s'ajoutent à j.bonus (sauvegardé et envoyé) ; j.bonus.farm retient ce qui vient d'ici, pour ne jamais compter deux fois.
+'use strict';
+(() => {
+  const S = window.Etat, D = window.DONNEES, F = D && D.farm;
+  if (!S || !S.brancher || !F) { window.FarmRegles = null; return; }
+  const { N, CX } = S, BT = F.betes, CA = F.carnet, BA = F.battue, TX = F.textes;
+  // Un hasard à part (mulberry32) : ces règles ne décalent pas celui du jeu (les tests des règles le fixent, et chaque tirage compte).
+  let graine = (Date.now() ^ Math.floor(performance.now() * 1000)) | 0;
+  const alea = () => { graine = (graine + 0x6d2b79f5) | 0; let x = Math.imul(graine ^ (graine >>> 15), 1 | graine); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const P = () => S.partie, hasard = (l) => l[Math.floor(alea() * l.length)], rem = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), emettre = (type, d) => S.evenements.push(Object.assign({ type }, d));
+  const joueurDe = (id) => S.joueurs.find((j) => j.id === id) || null;
+  const noter = (cle, texte) => { const p = P(); if (p.cles.has(cle)) return; p.cles.add(cle); p.journal.push({ t: p.temps, texte }); };
+  const etatNeuf = () => ({ betes: [], traces: [], pouvoirs: [], carnet: { trouves: [], finies: [] }, battue: { jauge: 0, lieu: null, n: 0, chute: null, tombes: 0, rang: 0, dernier: -9 }, elan: 0, decouvertes: 0 });
+
+  // ---------- Les bonus d'ici : chacun se remplace, sans s'additionner à lui-même ----------
+  function bonus(j, cle, effet, v) {
+    const m = j.bonus.farm || (j.bonus.farm = {}), avant = m[cle] || 0;
+    if (Math.abs(avant - v) < 1e-9) return;
+    j.bonus[effet] = (j.bonus[effet] || 0) + v - avant; m[cle] = v;
+  }
+  const bonusTribu = (cle, effet, v) => { for (const j of S.joueurs) bonus(j, cle, effet, v); };
+
+  // ---------- Les coups récents (où, qui, quand) : pour savoir qui mine côte à côte (chez l'hôte seulement, pas sauvegardé) ----------
+  let coups = [];
+  function frappeursPres(x, y, r, duree) { const t = P().temps, ids = new Set(); for (const c of coups) if (t - c.t <= duree && Math.hypot(c.x - x, c.y - y) <= r) ids.add(c.id); return ids; }
+
+  // ---------- L'écho : une découverte se voit de partout, et toute la tribu court plus vite un moment ----------
+  function echo(j, sorte, x, y, titre, sous, extra = {}) {
+    const f = P().farm; f.decouvertes++; f.elan = F.echo.duree;
+    emettre('farmDecouverte', Object.assign({ id: j ? j.id : undefined, x, y, titre, sous }, extra));
+    // La marque : un ping du gobelin qui a trouvé, s'il lui en reste (on lui garde toujours de quoi pinger lui-même).
+    const PG = D.pings; if (j && (!PG || (j.pings || []).filter((q) => q <= P().temps && P().temps - q < PG.fenetre).length < PG.limite - 1)) S.pinger(j, sorte, x, y);
+  }
+
+  // L'écran de fin (T-158) liste partie.decouvertes : une bête éveillée, une page du carnet finie.
+  function decouverte(id, nom, picto) { const p = P(); if (!Array.isArray(p.decouvertes)) p.decouvertes = []; if (!p.decouvertes.some((d) => d.id === id)) p.decouvertes.push({ id, nom, picto }); }
+
+  // ================= Les bêtes endormies =================
+  // Ce qu'il ne faut ni couvrir d'os ni abattre en battue : les salles au trésor, les lieux du monde (T-155, leur « portee » quand ils sont
+  // allongés), les camps des Crocs-Rouges, les reliques (T-153) ; le bord du monde est un socle qui ne casse pas (rien à faire).
+  const emprises = (plus, sansBattue = false) => [
+    ...[...S.sallesTresor, ...S.salles].filter((s) => s && isFinite(s.x) && !(sansBattue && s.battue)).map((s) => ({ x: s.x, y: s.y, r: Math.max(s.rayon || 3, s.portee || 0) + plus })),
+    ...(S.crocs || []).filter((c) => c && isFinite(c.x)).map((c) => ({ x: c.x, y: c.y, r: (c.rayon || 3.5) + plus })),
+    ...(S.reliques || []).filter((q) => q && isFinite(q.x)).map((q) => ({ x: q.x, y: q.y, r: 4 + plus })),
+  ];
+  const dansEmprise = (l, x, y) => l.some((e) => Math.hypot(e.x - x, e.y - y) < e.r);
+  const roche = (i) => S.etat.type[i] === S.ROCHE && !S.etat.gouffre[i] && !S.etat.lave[i] && !S.etat.piege[i];
+  function placerBete(d, f, k = 1) { // k < 1 : on desserre les écarts (un biome très rempli)
+    const os0 = d.os, uMin = Math.min(...os0.map((o) => o[1])), uMax = Math.max(...os0.map((o) => o[1]));
+    const interdit = emprises(BT.marge * k);
+    for (let q = 0; q < BT.essais; q++) {
+      // Le centre au hasard ; le corps tourné de travers par rapport au camp (dans l'anneau étroit de l'argile, un corps couché en long tient mieux).
+      const p = alea() * Math.PI * 2, d0 = BT.depuisCamp + alea() * 42, cx = CX + Math.cos(p) * d0, cy = CX + Math.sin(p) * d0, a = p + (alea() - 0.5) * Math.PI * 1.4;
+      if (Math.hypot(cx - CX, cy - CX) + Math.max(-uMin, uMax) > N / 2 - 4) continue;
+      const os = os0.map(([t, u, v, k = 1, r = 0], n) => ({ n, t, u, v, k, r, x: cx + u * Math.cos(a) - v * Math.sin(a), y: cy + u * Math.sin(a) + v * Math.cos(a), a: a + r * Math.PI / 180, etat: 'cache' }));
+      let ok = true;
+      for (const o of os) {
+        o.i = S.caseEn(o.x, o.y);
+        if (o.i < 0 || S.coucheCase(o.i) !== d.couche || Math.hypot(o.x - CX, o.y - CX) < BT.depuisCamp) { ok = false; break; }
+        if (![0, ...S.DIRS].every((q) => roche(o.i + q))) { ok = false; break; } // l'os et ses quatre voisines : de la roche pleine
+        if (dansEmprise(interdit, o.x, o.y)) { ok = false; break; }
+        if (f.betes.some((b) => b.os.some((p) => Math.hypot(p.x - o.x, p.y - o.y) < BT.ecart * k))) { ok = false; break; }
+      }
+      if (!ok) continue;
+      // Le ver et le serpent ondulent : chaque vertèbre suit le corps.
+      if (d.ondule) os.forEach((o, n) => { const p = os[Math.max(0, n - 1)], s = os[Math.min(os.length - 1, n + 1)]; o.a = Math.atan2(s.y - p.y, s.x - p.x); });
+      for (const o of os) { S.etat.minerai[o.i] = 0; S.etat.pvMax[o.i] = S.etat.pv[o.i] = S.etat.pvMax[o.i] * BT.durete; }
+      return { id: d.id, couche: d.couche, a, x: cx, y: cy, os, vue: false, nommee: false, finie: false, eveil: 0, traces: 0 };
+    }
+    return null;
+  }
+  const sortis = (b) => b.os.filter((o) => o.etat === 'sol').length;
+  const defBete = (b) => BT.liste.find((d) => d.id === b.id);
+  const presents = (b) => S.joueurs.filter((j) => j.actif && b.os.some((o) => Math.hypot(o.x - j.x, o.y - j.y) < BT.rayon));
+  function voir(b, o) {
+    b.vue = true; const qui = S.joueurs.filter((j) => j.actif).sort((p, q) => dist(p, o) - dist(q, o))[0];
+    echo(qui, 'viens', o.x, o.y, TX.vue, TX.vueSous, { bete: b.id });
+  }
+  function deterrer(b, o, idCasseur) {
+    o.etat = 'sol'; const qui = joueurDe(idCasseur) || S.joueur, n = sortis(b), d = defBete(b);
+    emettre('farmOs', { bete: b.id, n: o.n, x: o.x, y: o.y, id: qui.id });
+    if (o.t.startsWith('crane') && !b.nommee) { b.nommee = true; const reste = b.os.length - n; if (reste) echo(qui, 'viens', o.x, o.y, rem(TX.nom, { nom: d.nom }), rem(TX.nomSous, { n: reste }), { bete: b.id }); }
+    if (n === b.os.length) { b.finie = b.nommee = true; b.eveil = 0.001; emettre('farmEveil', { bete: b.id, x: b.x, y: b.y }); }
+  }
+  function majBetes(dt, f) {
+    for (const b of f.betes) {
+      if (b.finie) { if (b.eveil > 0 && b.eveil < BT.reveil) { b.eveil += dt; if (b.eveil >= BT.reveil) recompenser(b, f); } continue; }
+      for (const o of b.os) {
+        if (o.etat === 'sol') continue;
+        if (S.etat.type[o.i] !== S.ROCHE) { if (!b.vue) voir(b, o); deterrer(b, o, o.casseur); continue; }
+        if (o.etat === 'cache' && S.visible(o.i)) { o.etat = 'roche'; if (!b.vue) voir(b, o); }
+      }
+    }
+    // L'aide : plus on est autour des os, plus chacun creuse fort.
+    for (const j of S.joueurs) {
+      const b = j.actif ? f.betes.find((q) => q.vue && !q.finie && q.os.some((o) => Math.hypot(o.x - j.x, o.y - j.y) < BT.rayon)) : null, n = b ? presents(b).length : 0;
+      bonus(j, 'aide', 'degats', n > 1 ? Math.min(BT.aideMax, (n - 1) * BT.aide) : 0);
+    }
+  }
+  function recompenser(b, f) {
+    const d = defBete(b); if (!f.pouvoirs.includes(b.id)) f.pouvoirs.push(b.id);
+    appliquerPouvoirs(f); f.decouvertes++; decouverte('bete-' + b.id, d.nom, BT.picto);
+    noter('farmBete' + b.id, rem(TX.journal.bete, { nom: d.nom }));
+    emettre('farmPouvoir', { bete: b.id, x: b.x, y: b.y });
+  }
+  function appliquerPouvoirs(f) {
+    for (const id of f.pouvoirs) { const d = BT.liste.find((q) => q.id === id); if (d) bonusTribu('pouvoir-' + id, d.effet, d.valeur); }
+    for (const id of f.carnet.finies) { const p = CA.pages.find((q) => q.id === id); if (p) bonusTribu('page-' + id, p.effet, p.valeur); }
+  }
+  // Une empreinte : casser un bloc près d'une bête pas encore vue en découvre parfois une, tournée vers elle.
+  function empreinte(i, x, y, j, f) {
+    const T = BT.traces; let best = null, bd = 1e9;
+    for (const b of f.betes) { if (b.vue || b.finie || b.traces >= T.max) continue; for (const o of b.os) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = b; } } }
+    if (!best || bd > T.portee || f.traces.some((t) => Math.hypot(t.x - x, t.y - y) < T.ecart) || alea() > T.chance) return;
+    const t = { x, y, a: Math.atan2(best.y - y, best.x - x), bete: best.id }; f.traces.push(t); best.traces++;
+    if (best.traces === 1) echo(j, 'viens', x, y, TX.trace, TX.traceSous, { trace: 1 }); else emettre('farmTrace', { x, y, id: j.id });
+  }
+
+  // ================= Le carnet des trouvailles =================
+  function trouvaille(i, x, y, j, f) {
+    const P0 = CA.pages[Math.min(CA.pages.length - 1, S.coucheCase(i))], C = f.carnet;
+    const ids = frappeursPres(x, y, CA.rayon, CA.duree); ids.add(j.id);
+    if (alea() >= CA.chance * (ids.size > 1 ? CA.ensemble : 1)) return;
+    const reste = P0.objets.filter(([id]) => !C.trouves.includes(id)); if (!reste.length) return;
+    const o = hasard(reste); C.trouves.push(o[0]);
+    echo(j, 'viens', x, y, rem(TX.objet, { qui: j.nom, nom: o[1] }), o[2], { objet: o[0] });
+    if (P0.objets.every(([q]) => C.trouves.includes(q)) && !C.finies.includes(P0.id)) {
+      C.finies.push(P0.id); appliquerPouvoirs(f); f.decouvertes++; decouverte('page-' + P0.id, P0.nom, P0.objets[0][0]);
+      noter('farmPage' + P0.id, rem(TX.journal.page, { nom: P0.nom }));
+      emettre('farmPage', { page: P0.id, id: j.id });
+    }
+  }
+
+  // ================= La battue =================
+  let cacheEmprises = null, tEmprises = -1; // refaites au plus une fois par seconde (les coffres de la battue s'y ajoutent)
+  const emprisesBattue = () => { const t = Math.floor(P().temps); if (t !== tEmprises || !cacheEmprises) { tEmprises = t; cacheEmprises = emprises(BA.marge, true); } return cacheEmprises; };
+  const butBattue = (B) => Math.min(BA.butMax, BA.but + BA.hausse * B.tombes);
+  function coupBattue(e, f) {
+    const B = f.battue, j = joueurDe(e.id); if (!j || B.chute || !S.minable(e.i)) return;
+    if ([...osCases.values()].some((o) => Math.hypot(o.x - e.x, o.y - e.y) < BA.osLoin)) return; // autour des os, c'est la bête qu'on dégage, pas un mur
+    if (dansEmprise(emprisesBattue(), e.x, e.y)) return; // ni dans un lieu, un camp ou près d'une relique : on n'abat pas ce qu'on visite
+    const ids = frappeursPres(e.x, e.y, BA.rayon, BA.duree); ids.add(j.id); const t = P().temps;
+    // Un seul mur à la fois : celui qu'on bat le plus fort garde la jauge.
+    if (B.lieu && Math.hypot(B.lieu.x - e.x, B.lieu.y - e.y) > BA.rayon * 1.5) { if (ids.size <= B.n && B.jauge > 4 && t - B.dernier < 1.5) return; B.jauge = 0; B.lieu = null; }
+    const l = Math.hypot(e.x - j.x, e.y - j.y) || 1, dx = (e.x - j.x) / l, dy = (e.y - j.y) / l, L = B.lieu;
+    B.lieu = L ? { x: L.x + (e.x - L.x) * 0.15, y: L.y + (e.y - L.y) * 0.15, dx: L.dx * 0.85 + dx * 0.15, dy: L.dy * 0.85 + dy * 0.15 } : { x: e.x, y: e.y, dx, dy };
+    B.n = ids.size; B.dernier = t; B.jauge += BA.parCoup[Math.min(BA.parCoup.length, B.n) - 1]; B.but = butBattue(B);
+    if (B.jauge >= B.but) { const q = Math.hypot(B.lieu.dx, B.lieu.dy) || 1; B.chute = { x: B.lieu.x, y: B.lieu.y, dx: B.lieu.dx / q, dy: B.lieu.dy / q, t: 0, id: j.id, ids: [...ids] }; emettre('farmCraque', { x: B.lieu.x, y: B.lieu.y, id: j.id }); }
+  }
+  function ecrouler(c, f) {
+    const B = f.battue, x = c.x + c.dx * BA.avance * 0.55, y = c.y + c.dy * BA.avance * 0.55, fx = c.x + c.dx * BA.avance * 1.7, fy = c.y + c.dy * BA.avance * 1.7, cases = [];
+    for (let yy = Math.floor(y - 6); yy <= y + 6; yy++) for (let xx = Math.floor(x - 6); xx <= x + 6; xx++) {
+      const i = S.caseEn(xx, yy); if (i < 0 || !S.cassable(i) || estOs(i)) continue;
+      if (Math.min(Math.hypot(xx + 0.5 - x, yy + 0.5 - y), Math.hypot(xx + 0.5 - fx, yy + 0.5 - fy)) <= BA.trou * (0.9 + alea() * 0.15)) cases.push(i);
+    }
+    const gens = c.ids.map(joueurDe).filter(Boolean);
+    cases.forEach((i, k) => { S.etat.piege[i] = 0; if (S.etat.lave[i] === 1) S.etat.lave[i] = 0; if (S.cassable(i)) S.casserCase(i, gens[k % gens.length] || S.joueur); });
+    S.forcerChamps(); B.tombes++;
+    emettre('farmChute', { x, y, r: BA.trou });
+    if (B.tombes === 1) noter('farmMur', TX.journal.mur);
+    cachette(fx, fy, c, f);
+    Object.assign(B, { jauge: 0, lieu: null, n: 0 }); B.but = butBattue(B);
+  }
+  function cachette(x, y, c, f) {
+    const B = f.battue, j = joueurDe(c.id) || S.joueur, ic = S.caseEn(x, y), couche = Math.min(2, Math.max(0, S.coucheCase(ic)));
+    let sorte = BA.ordre[B.rang++ % BA.ordre.length];
+    if (S.etat.type[ic] !== S.VIDE) sorte = 'pierres';
+    if (sorte === 'coffre') {
+      S.sallesTresor.push({ x, y, rayon: 3, couche, garde: false, reveillee: true, battue: true });
+      S.etat.type[ic] = S.TRESOR; S.tresors.push({ i: ic, rarete: Math.min(2, couche + (alea() < 0.35 ? 1 : 0)), salle: S.sallesTresor.length - 1, ouvert: false, commun: false, sorte: null });
+      emettre('grille', { i: ic });
+    } else if (sorte === 'filon') {
+      const res = ['fer', 'cristal', 'or'][couche], k = S.MINERAIS.indexOf(res) + 1, bord = [];
+      if (k > 0) {
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const i = ic + dy * N + dx; if (S.etat.type[i] === S.ROCHE && S.bordeVide(i) && !S.etat.minerai[i] && !estOs(i)) bord.push([Math.hypot(dx, dy) + alea(), i]); }
+        bord.sort((a, b) => a[0] - b[0]).slice(0, BA.filon).forEach(([, i]) => { S.etat.minerai[i] = k; emettre('grille', { i }); });
+      }
+    } else if (sorte === 'dormeur') {
+      S.ajouterGobelin(false); const g = S.gobelins[S.gobelins.length - 1]; if (g) Object.assign(g, { x, y, suiveur: true });
+    } else for (let k = 0; k < 4; k++) S.tas.push({ x: x + (alea() - 0.5) * 1.6, y: y + (alea() - 0.5) * 1.6, n: Math.round(BA.pierres[couche] / 4), sorte: 'pierre', graine: (alea() * 1e9) | 0 });
+    const [titre, sous] = TX.cachettes[sorte];
+    echo(j, sorte === 'coffre' ? 'coffre' : sorte === 'filon' ? 'minerai' : 'viens', x, y, titre, sous, { cachette: sorte });
+  }
+  function majBattue(dt, f) {
+    const B = f.battue, t = P().temps;
+    if (B.chute) { B.chute.t += dt; if (B.chute.t >= BA.tremble) { const c = B.chute; B.chute = null; ecrouler(c, f); } }
+    else if (t - B.dernier > 1.5 && B.jauge > 0) { B.jauge = Math.max(0, B.jauge - BA.retombe * dt); B.n = 0; if (!B.jauge) B.lieu = null; }
+  }
+
+  // ================= Branchement sur les règles =================
+  let osCases = new Map(); // case → [bête, os] (refait au besoin)
+  function indexer(f) { osCases = new Map(); for (const b of f.betes) for (const o of b.os) if (o.etat !== 'sol') osCases.set(o.i, o); }
+  const estOs = (i) => osCases.has(i);
+  function nouvellePartie() {
+    if (!F.actif) { P().farm = null; coups = []; return; }
+    const f = etatNeuf(); P().farm = f; coups = [];
+    for (let k = 0; k < 3; k++) BT.liste.filter((d) => d.couche === k).slice(0, BT.parBiome).forEach((d) => { const b = placerBete(d, f) || placerBete(d, f, 0.5) || placerBete(d, f, 0.2); if (b) f.betes.push(b); });
+    indexer(f);
+  }
+  function maj(dt) {
+    const f = P().farm; if (!f) return;
+    const t = P().temps; if (coups.length > 300 || (coups[0] && t - coups[0].t > 4)) coups = coups.filter((c) => t - c.t <= 4);
+    majBetes(dt, f); majBattue(dt, f);
+    f.elan = Math.max(0, f.elan - dt); bonusTribu('elan', 'vitesse', f.elan > 0 ? F.echo.vitesse : 0);
+    if (dt > 0 && Math.floor(t) !== Math.floor(t - dt)) appliquerPouvoirs(f); // un gobelin arrivé en cours de partie reçoit les pouvoirs
+  }
+  function entendre(e) {
+    const f = P() && P().farm; if (!f || e.source !== 'joueur') return;
+    if (e.type === 'impact') { coups.push({ id: e.id, x: e.x, y: e.y, t: P().temps }); coupBattue(e, f); return; }
+    if (e.type !== 'casse') return;
+    const j = joueurDe(e.id); if (!j) return;
+    const o = osCases.get(e.i); if (o) { o.casseur = j.id; osCases.delete(e.i); }
+    const [x, y] = S.centreCase(e.i);
+    empreinte(e.i, x, y, j, f);
+    trouvaille(e.i, x, y, j, f);
+  }
+  // Les copains joués par l'ordinateur : les os qu'ils voient, et le mur qu'on bat près d'eux, les attirent.
+  function attraitsIA(j) {
+    const f = P().farm, m = new Map(); if (!f) return m;
+    for (const b of f.betes) if (b.vue && !b.finie && Math.hypot(b.x - j.x, b.y - j.y) < BT.ia.portee) for (const o of b.os) if (o.etat === 'roche') m.set(o.i, BT.ia.attrait);
+    // Le mur battu attire ceux qui viennent aider : seulement si un autre gobelin le frappe en ce moment.
+    const L = f.battue.lieu; if (L && f.battue.jauge > 0 && Math.hypot(L.x - j.x, L.y - j.y) < 10 && [...frappeursPres(L.x, L.y, BA.rayon, BA.duree)].some((id) => id !== j.id)) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const i = S.caseEn(L.x + dx, L.y + dy); if (i >= 0) m.set(i, Math.max(m.get(i) || 0, BA.ia.attrait - Math.hypot(dx, dy))); }
+    return m;
+  }
+  // Une partie reprise (ou reçue en arrivant) : une sauvegarde d'avant n'a pas de bêtes, on en place ; sinon on retrouve les os.
+  function importer() {
+    if (!P().farm) { if (P().farm === undefined) nouvellePartie(); } else { const f = P().farm; for (const b of f.betes) for (const o of b.os) if (o.etat === 'tombe') o.etat = 'sol'; indexer(f); }
+  }
+  S.brancher({ nom: 'farm', nouvellePartie, maj, entendre, attraitsIA, importer });
+  window.FarmRegles = { battueIci: (x, y) => !!(P().farm) && ![...osCases.values()].some((o) => Math.hypot(o.x - x, o.y - y) < BA.osLoin) && !dansEmprise(emprisesBattue(), x, y), graine: (n) => { graine = n | 0; }, indexer: () => P().farm && indexer(P().farm), bonus, bonusTribu, defBete, sortis, presents, butBattue, etatNeuf, get coups() { return coups; } };
 })();
 
 </script>
@@ -12346,6 +12676,7 @@ window.DONNEES.ateliers = {
     ui.ouvrirEtabli = () => ouvrirGrand(etabli);
     ui.ouvrirArbre = () => ouvrirGrand(arbre);
     ui.basculerArbre = () => (ui.ecran === arbre ? ui.fermer() : ouvrirGrand(arbre));
+    Object.assign(ui, { ouvrirGrand, calqueEcrans: ecr, croix }); // T-163 : d'autres grands écrans (le carnet des trouvailles, jeu/farm/ecran.js)
 
     // ========================================================================================================================
     // Le bilan de la tribu (Tab maintenu) : tous les bonus de l'arbre, et les comptes de la tribu ; en verre, le jeu continue
@@ -16112,6 +16443,7 @@ window.DONNEES.ateliers = {
     get cam() { return cam; }, get recul() { return recul; }, get trauma() { return trauma; }, get variantes() { return V; },
     get toutReveler() { return toutReveler; }, styleDe: j => styleDe(j),
     get partie() { return S.partie; },
+    annoncer: (titre, sous) => banniere(titre, sous), grandMoment: o => grandMoment(o), // T-163 : les écrans de farm/ (les bêtes, le carnet, la battue)
     get rendu() { return rendu; },
     get compte() { return compte; },
     verserPepites, ouvrirCompte,
@@ -27102,6 +27434,283 @@ window.DONNEES.falaises3d = {
     ambiante.intensity = Math.max(F.plancher, ambiante.intensity) * (F.ambiante + F.palier.ambiante * clair);
     ecran.toneMappingExposure = base * (F.exposition + F.palier.exposition * clair);
   });
+})();
+
+</script>
+<!-- T-163 : farmer ensemble, le dessin et l'écran -->
+<style>
+/* T-163 : farmer ensemble à l'écran (farm/ecran.js), dans le style de l'interface du jeu (« la forge » : fonds bruns, filet doré, coins entiers). */
+#farm-hud, #farm-carnet { --or: #f6dca0; --texte: #f1e6d6; --doux: #b9a893; --accent: #f2a93b; font: 15px/1.32 'Alegreya Sans', 'Segoe UI', sans-serif; color: var(--texte); }
+#farm-hud { position: fixed; z-index: 9; left: 14px; top: 58px; width: 278px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
+body.taniere #farm-hud, body.taniere #farm-carte, body.taniere #farm-jauge, body.dev-photo #farm-hud, body.dev-photo #farm-carte { display: none; }
+#farm-hud .fh-carte { padding: 8px 11px; background: rgba(23, 17, 14, .86); box-shadow: inset 0 0 0 1px rgba(246, 220, 160, .34), 0 4px 14px rgba(0, 0, 0, .45); border-radius: 3px; }
+#farm-hud .fh-haut { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; } #farm-hud .fh-haut b, #farm-hud .fh-mince > b { font: 700 18px/1.1 'Grenze Gotisch', 'Grenze', Georgia, serif; color: var(--or); } #farm-hud .fh-haut span { font: 700 15px 'Barlow Condensed', sans-serif; white-space: nowrap; }
+#farm-hud .fh-mince > b, #farm-hud .fh-mince > span { display: block; } #farm-hud .fh-mince > span { font-size: 14px; }
+#farm-hud .fh-plus { margin-top: 3px; font: 700 15px 'Barlow Condensed', sans-serif; color: #9bd96f; } #farm-hud .fh-moins { margin-top: 2px; font-size: 13px; color: var(--doux); }
+.farm-bete { display: block; width: 100%; height: 92px; margin: 4px 0 2px; overflow: visible; } .farm-bete g { fill: none; stroke: #efe2c4; stroke-width: .16; stroke-linecap: round; stroke-linejoin: round; } .farm-bete g.cache { visibility: hidden; } .farm-bete g.off { stroke: #5a4a3c; opacity: .75; } .farm-bete g.on { filter: drop-shadow(0 0 .25px #ffb04a); } .farm-bete g.on .p { fill: #efe2c4; } .farm-bete g.off .p { fill: rgba(90, 74, 60, .35); }
+#grand-moment .farm-bete { height: 150px; } #grand-moment .picto:has(.farm-bete), #grand-moment .picto:has(.farm-objet) { width: 320px; } #grand-moment .picto:has(.farm-objet) { height: 80px; } #grand-moment .farm-bete g { stroke: #ffdf9e; } .farm-objet { display: inline-block; width: 72px; height: 72px; } .farm-objet svg { width: 100%; height: 100%; }
+#farm-hud .fh-cases { display: flex; gap: 6px; margin: 6px 0 3px; } #farm-hud .fh-cases i { width: 52px; height: 52px; padding: 5px; box-sizing: border-box; background: rgba(0, 0, 0, .35); box-shadow: inset 0 0 0 1px rgba(246, 220, 160, .2); border-radius: 3px; } #farm-hud .fh-cases i svg { width: 100%; height: 100%; filter: brightness(0); opacity: .6; } #farm-hud .fh-cases i.on { box-shadow: inset 0 0 0 1px var(--accent), 0 0 10px rgba(242, 169, 59, .4); } #farm-hud .fh-cases i.on svg { filter: none; opacity: 1; }
+#farm-hud .fh-trouve { display: flex; gap: 10px; align-items: center; animation: fh-pop .35s cubic-bezier(.2, 1.6, .4, 1); } #farm-hud .fh-trouve i { flex: none; width: 58px; height: 58px; } #farm-hud .fh-trouve svg { width: 100%; height: 100%; } #farm-hud .fh-trouve small, #farm-hud .fh-trouve b, #farm-hud .fh-trouve em { display: block; font-style: normal; } #farm-hud .fh-trouve small { color: var(--doux); font-size: 13px; } #farm-hud .fh-trouve b { font: 700 19px/1.1 'Grenze Gotisch', 'Grenze', serif; color: var(--or); } #farm-hud .fh-trouve em { font-size: 13.5px; }
+@keyframes fh-pop { from { transform: scale(.6); opacity: 0; } }
+#farm-carte { position: fixed; z-index: 8; pointer-events: none; overflow: hidden; } #farm-carte .rep { position: absolute; transform: translate(-50%, -50%); } #farm-carte .os { width: 20px; height: 20px; animation: fc-bat 1s infinite alternate ease-in-out; } #farm-carte .os svg { width: 100%; height: 100%; } #farm-carte .os path { fill: #fff0cf; stroke: #120b07; stroke-width: 1.4; } #farm-carte .trace { width: 6px; height: 6px; border-radius: 50%; background: #ffcb6b; box-shadow: 0 0 0 1px #120b07; }
+@keyframes fc-bat { to { transform: translate(-50%, -50%) scale(1.25); } }
+#farm-jauge { position: fixed; z-index: 7; left: 0; top: 0; width: 84px; height: 84px; pointer-events: none; display: grid; place-items: center; } #farm-jauge[hidden] { display: none; } #farm-jauge > * { grid-area: 1 / 1; } #farm-jauge svg { width: 100%; height: 100%; } #farm-jauge circle { fill: rgba(20, 13, 10, .45); stroke: #140d0a; stroke-width: 15; } #farm-jauge .plein { fill: none; stroke: #b9a893; stroke-width: 9; } #farm-jauge.ensemble .plein { stroke: #f2a93b; filter: drop-shadow(0 0 4px #ff9a3a); } #farm-jauge.craque .plein { stroke: #ff5a2a; } #farm-jauge b { font: 800 30px 'Barlow Condensed', sans-serif; color: #ffe7c2; text-shadow: 0 2px 0 #140d0a; } #farm-jauge span { font: 600 15px 'Barlow Condensed', sans-serif; color: #d6c8b4; }
+#farm-carnet { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(8, 5, 3, .55); } #farm-carnet[hidden] { display: none; }
+#farm-carnet .fc-livre { position: relative; width: min(900px, calc(100% - 40px)); box-sizing: border-box; padding: 18px 22px 22px; background: linear-gradient(170deg, #2b201a, #17110e); box-shadow: inset 0 0 0 1px rgba(246, 220, 160, .42), 0 20px 60px rgba(0, 0, 0, .7); border-radius: 3px; }
+#farm-carnet h2 { margin: 0 0 10px; font: 700 36px/1 'Grenze Gotisch', serif; color: var(--or); } #farm-carnet .fc-x { position: absolute; right: 16px; top: 18px; font: 600 14px 'Barlow Condensed', sans-serif; color: var(--texte); background: none; border: 0; box-shadow: inset 0 0 0 1px rgba(246, 220, 160, .3); padding: 6px 10px; border-radius: 3px; cursor: pointer; }
+#farm-carnet .fc-pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } #farm-carnet section { padding: 12px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 0 0 1px rgba(246, 220, 160, .16); border-radius: 3px; } #farm-carnet section.fini { box-shadow: inset 0 0 0 2px var(--accent); }
+#farm-carnet h3 { margin: 0; min-height: 46px; font: 700 21px/1.1 'Grenze Gotisch', serif; color: var(--or); } #farm-carnet p { margin: 0; } #farm-carnet .fc-lieu { font-size: 13px; color: var(--doux); margin-bottom: 8px; } #farm-carnet .fc-objet { display: flex; gap: 9px; align-items: center; padding: 5px 0; border-top: 1px solid rgba(246, 220, 160, .1); } #farm-carnet .fc-objet i { flex: none; width: 50px; height: 50px; } #farm-carnet .fc-objet svg { width: 100%; height: 100%; filter: brightness(0); opacity: .55; } #farm-carnet .fc-objet.on svg { filter: none; opacity: 1; } #farm-carnet .fc-objet b, #farm-carnet .fc-objet em { display: block; line-height: 1.2; } #farm-carnet .fc-objet em { font-style: normal; font-size: 13px; color: var(--doux); } #farm-carnet .fc-bonus { margin-top: 8px; font-weight: 700; color: #9bd96f; } #farm-carnet section:not(.fini) .fc-bonus { color: #8a7c6c; }
+
+/* Le carnet en grand écran (comme l'atelier, ateliers.css) : trois familles, une par biome, de quatre plaques en carré. */
+.gx .at-carnet { width: 1080px; }
+.gx .at-carnet .at-reserve { gap: 8px; } .gx .at-carnet .at-reserve .n { font-size: 22px; } .gx .at-carnet .at-reserve .doux { color: var(--c-doux); font: 500 15px var(--f-texte); }
+.gx .fc-familles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; padding: 10px 22px 20px; }
+.gx .fc-compte { order: 2; margin-left: 6px; font: 700 17px var(--f-chiffre); color: var(--c-doux); } .gx .fc-famille .at-tete::after { order: 1; }
+.gx .fc-plaques { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+.gx .at-carnet .at-carte { width: auto; height: 192px; cursor: default; } .gx .at-carnet .at-carte:hover { transform: none; }
+.gx .at-carnet .at-halo { width: 74px; height: 74px; } .gx .at-carnet .at-nom { font-size: 18px; white-space: normal; line-height: 1.05; } .gx .at-carnet .at-effet { font-size: 13px; }
+.gx .at-carnet .at-carte.bloque .at-dessin { filter: brightness(0); opacity: 0.55; }
+.gx .fc-bonus { margin-top: 9px; padding: 7px 10px; text-align: center; font: 600 14px/1.2 var(--f-texte); color: var(--c-doux); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--c-bord); border-radius: 3px; }
+.gx .fc-famille.fini .fc-bonus { color: #1d1006; background: linear-gradient(180deg, #ffc061, var(--c-accent)); box-shadow: none; }
+body.ecran-ouvert #farm-hud, body.ecran-ouvert #farm-jauge { display: none; }
+
+</style>
+<script>
+// T-163 : farmer ensemble, dans la vue 3D. Les squelettes des bêtes endormies (un os pris dans la roche dépasse du haut du mur ; dégagé,
+// il tombe à sa place ; la bête finie s'éveille, rougeoie et ondule), les empreintes au sol, l'objet trouvé qui jaillit et file vers
+// son gobelin, le mur de la battue qui tremble puis s'écroule. Tout se lit dans partie.farm (règles : farm/regles.js) et les événements farm*.
+// Rien ne se voit derrière la roche : un os n'apparaît que quand sa case est vue, une empreinte n'est posée que sur une case creusée.
+'use strict';
+(() => {
+  const V = window.Vue3D, S = window.Etat, D = window.DONNEES, F = D && D.farm, Cd = window.Cadre;
+  if (!V || !V.outils || !S || !F || !Cd) { window.FarmVue = null; return; }
+  const O = V.outils, G = O.G, BT = F.betes, DS = BT.dessin, HAUT = D.vue3d.hauteurMur, son = () => window.jeu && window.jeu.menu.son;
+  const matOs = O.mat(DS.os, { emissif: DS.osLueur }), matEveil = O.mat(DS.eveil, { emissif: DS.eveilLueur }), matNoir = O.mat(DS.noir, { propre: true }), matBraise = O.mat(DS.braise, { brille: true });
+  const geoCote = (() => { const c = {}; return (R) => c[R] || (c[R] = new THREE.TorusGeometry(R, 0.075, 6, 12, Math.PI)); })();
+  const racine = new THREE.Group(); V.scene.add(racine);
+
+  // ---------- Les os : l'axe du corps est +x, la tête devant ----------
+  const bille = (g, r, x, y, z, s) => O.piece(g, G.sphere(r, 10, 8), matOs, x, y, z, { s });
+  const longOs = (g, l, r, y) => { O.piece(g, G.cyl(r, r, l, 7), matOs, 0, y, 0, { r: [0, 0, Math.PI / 2] }); for (const s of [-1, 1]) for (const z of [-1, 1]) bille(g, r * 1.55, s * l / 2, y, z * r * 0.9); };
+  const yeux = (g, x, y, z, r) => { for (const s of [-1, 1]) { O.piece(g, G.sphere(r, 8, 6), matNoir, x, y, s * z, { sansTrait: true }); const b = O.piece(g, G.sphere(r * 0.6, 8, 6), matBraise, x + r * 0.35, y + r * 0.6, s * z); b.visible = false; g.userData.yeux.push(b); } };
+  const cornes = (g, x, y, z, l) => { for (const s of [-1, 1]) O.piece(g, G.cone(0.1, l, 5), matOs, x, y, s * z, { r: [s * 0.5, 0, 0.7] }); };
+  const MODELES = {
+    vert(g) { const R = 0.72; for (const [x, k] of [[-0.24, 0.92], [0.2, 1]]) { const c = O.piece(g, geoCote(R), matOs, x, -0.04, 0, { r: [0, Math.PI / 2, 0.16] }); c.scale.set(k, k, 1); }
+      O.piece(g, G.cyl(0.13, 0.13, 1.06, 7), matOs, 0, R - 0.06, 0, { r: [0, 0, Math.PI / 2] }); bille(g, 0.23, 0, R - 0.04, 0, [1.1, 0.9, 1]); O.piece(g, G.cone(0.11, 0.42, 5), matOs, -0.1, R + 0.28, 0, { r: [0, 0, 0.55] }); },
+    queue(g) { [[0.3, 0.13], [0, 0.11], [-0.3, 0.09]].forEach(([x, r]) => O.piece(g, G.sphere(r, 8, 6), matOs, x, 0.15, 0)); O.piece(g, G.cone(0.1, 0.6, 6), matOs, -0.7, 0.15, 0, { r: [0, 0, Math.PI / 2] }); },
+    patte(g) { longOs(g, 0.8, 0.1, 0.16); for (const z of [-0.22, 0, 0.22]) O.piece(g, G.cone(0.085, 0.5, 5), matOs, 0.72, 0.16, z, { r: [0, -z * 1.6, -Math.PI / 2] }); },
+    aile(g) { longOs(g, 1.3, 0.075, 0.16); },
+    doigts(g) { for (const [a, l] of [[-0.45, 1.1], [0, 1.4], [0.45, 1.6]]) { const d = O.groupe(g, 0, 0.12, 0, a); O.piece(d, G.cyl(0.03, 0.06, l, 6), matOs, l / 2 - 0.3, 0, 0, { r: [0, 0, -Math.PI / 2] }); } bille(g, 0.12, -0.3, 0.12, 0); },
+    carapace(g) { bille(g, 0.95, 0, 0.3, 0, [1, 0.42, 1.15]); for (const z of [-0.45, 0, 0.45]) O.piece(g, G.cone(0.12, 0.35, 5), matOs, -0.1, 0.72, z); },
+    pince(g) { longOs(g, 0.6, 0.11, 0.18); for (const s of [-1, 1]) O.piece(g, G.cone(0.16, 0.7, 6), matOs, 0.62, 0.18, s * 0.12, { r: [0, s * 0.35, -Math.PI / 2] }); },
+    craneVer(g) { bille(g, 0.6, 0, 0.55, 0, [1.15, 0.8, 1]); O.piece(g, G.cyl(0.5, 0.58, 0.55, 12), matOs, 0.42, 0.5, 0, { r: [0, 0, -Math.PI / 2] }); O.piece(g, G.cyl(0.4, 0.4, 0.03, 12), matNoir, 0.71, 0.5, 0, { r: [0, 0, -Math.PI / 2], sansTrait: true }); O.piece(g, G.tore(0.48, 0.12, 6, 14), matOs, 0.62, 0.5, 0, { r: [0, Math.PI / 2, 0] });
+      for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; O.piece(g, G.cone(0.09, 0.34, 5), matOs, 0.74, 0.5 + Math.sin(a) * 0.36, Math.cos(a) * 0.36, { r: [0, 0, -Math.PI / 2 - Math.sin(a) * 0.5] }); } yeux(g, 0.2, 0.9, 0.34, 0.14); },
+    craneTaupe(g) { bille(g, 0.5, 0, 0.45, 0, [1.1, 0.85, 1.05]); O.piece(g, G.cone(0.36, 0.95, 8), matOs, 0.7, 0.36, 0, { r: [0, 0, -Math.PI / 2] }); bille(g, 0.14, 1.18, 0.36, 0); for (const s of [-1, 1]) O.piece(g, G.cone(0.07, 0.3, 5), matOs, 0.75, 0.14, s * 0.14, { r: [0, 0, Math.PI] }); yeux(g, 0.32, 0.62, 0.27, 0.12); },
+    craneSouris(g) { bille(g, 0.42, 0, 0.42, 0, [1, 0.9, 1]); O.piece(g, G.boite(0.36, 0.22, 0.4), matOs, 0.36, 0.28, 0); for (const s of [-1, 1]) { O.piece(g, G.cone(0.17, 0.8, 5), matOs, -0.1, 0.95, s * 0.3, { r: [s * 0.35, 0, 0.15] }); O.piece(g, G.cone(0.05, 0.28, 5), matOs, 0.5, 0.1, s * 0.12, { r: [0, 0, Math.PI] }); } yeux(g, 0.28, 0.5, 0.2, 0.11); },
+    craneSerpent(g) { bille(g, 0.45, 0, 0.36, 0, [1.4, 0.6, 1]); O.piece(g, G.cone(0.32, 0.7, 7), matOs, 0.7, 0.3, 0, { r: [0, 0, -Math.PI / 2], s: [1, 1, 0.6] }); for (const s of [-1, 1]) O.piece(g, G.cone(0.06, 0.4, 5), matOs, 0.55, 0.06, s * 0.16, { r: [0, 0, Math.PI - 0.3] }); yeux(g, 0.25, 0.58, 0.26, 0.12); },
+    craneDragon(g) { bille(g, 0.52, 0, 0.5, 0, [1.2, 0.85, 1]); O.piece(g, G.boite(0.9, 0.34, 0.5), matOs, 0.75, 0.36, 0); O.piece(g, G.boite(0.8, 0.12, 0.44), matOs, 0.72, 0.1, 0); for (let k = 0; k < 4; k++) for (const s of [-1, 1]) O.piece(g, G.cone(0.05, 0.2, 4), matOs, 0.45 + k * 0.2, 0.2, s * 0.2, { r: [0, 0, Math.PI] }); cornes(g, -0.3, 0.95, 0.3, 0.9); yeux(g, 0.3, 0.72, 0.3, 0.13); },
+    craneCrabe(g) { bille(g, 0.35, 0, 0.4, 0, [1, 0.7, 1.4]); for (const s of [-1, 1]) { O.piece(g, G.cyl(0.04, 0.04, 0.5, 5), matOs, 0.15, 0.7, s * 0.25); bille(g, 0.1, 0.15, 0.97, s * 0.25); } for (const s of [-1, 1]) { O.piece(g, G.sphere(0.07, 8, 6), matNoir, 0.2, 0.98, s * 0.25, { sansTrait: true }); const b = O.piece(g, G.sphere(0.05, 8, 6), matBraise, 0.24, 1.02, s * 0.25); b.visible = false; g.userData.yeux.push(b); } },
+  };
+  function creerOs(o) {
+    const g = new THREE.Group(), c = O.groupe(g); c.userData.yeux = []; g.userData.corps = c; (MODELES[o.t] || MODELES.vert)(c); c.scale.setScalar(o.k); c.rotation.y = -o.a; g.position.set(o.x, 0, o.y); g.visible = false; racine.add(g); return g;
+  }
+
+  // ---------- Les empreintes : une patte de lueur ambrée, tournée vers la bête ----------
+  const geoRond = new THREE.CircleGeometry(1, 14), matTrace = new THREE.MeshBasicMaterial({ color: new THREE.Color(DS.trace).convertSRGBToLinear(), transparent: true, opacity: 0, depthWrite: false, fog: false, toneMapped: false });
+  function creerTrace(t) {
+    const g = new THREE.Group(), m = matTrace.clone(), p = (px, pz, sx, sz) => { const q = new THREE.Mesh(geoRond, m); q.rotation.x = -Math.PI / 2; q.position.set(px, 0, pz); q.scale.set(sx, sz, 1); g.add(q); };
+    p(0, 0, 0.2, 0.17); for (const z of [-0.24, 0, 0.24]) p(0.36 - Math.abs(z) * 0.3, z, 0.13, 0.075);
+    O.halo(g, DS.trace, 1.5, 0.28, 0.1); g.position.set(t.x, 0.06, t.y); g.rotation.y = -t.a; racine.add(g); return { g, m, t: 0 };
+  }
+
+  // ---------- Ce qui est dessiné : reconstruit quand la partie change ----------
+  let cle = '', betes = new Map(), traces = new Map(), volants = [];
+  function vider() { for (const c of [...racine.children]) racine.remove(c); betes = new Map(); traces = new Map(); }
+  function suivre() {
+    const f = S.partie && S.partie.farm; if (!f) { if (cle) { vider(); cle = ''; } return null; }
+    const k = f.betes.map((b) => b.id + Math.round(b.x * 10) + ',' + Math.round(b.y * 10)).join('|');
+    if (k !== cle) { vider(); cle = k; for (const b of f.betes) betes.set(b.id, { os: b.os.map(creerOs), eveil: 0, allume: false }); }
+    for (const t of f.traces) { const c = t.x.toFixed(2) + ',' + t.y.toFixed(2); if (!traces.has(c)) traces.set(c, Object.assign(creerTrace(t), { bete: t.bete })); }
+    return f;
+  }
+  Cd.avantImage((dt) => {
+    const f = suivre(); if (!f) return; const t = performance.now() / 1000;
+    for (const q of traces.values()) { const b = f.betes.find((x) => x.id === q.bete), vue = !b || b.vue; q.t += dt; q.m.opacity = Math.min(0.85, q.t * 0.9) * (vue ? 0.35 : 0.8 + 0.2 * Math.sin(t * 3 + q.g.position.x)); }
+    for (const b of f.betes) {
+      const v = betes.get(b.id); if (!v) continue;
+      if (b.finie && !v.eveil && b.eveil > 0) v.eveil = 0.001;
+      if (v.eveil > 0) v.eveil += dt;
+      b.os.forEach((o, n) => {
+        const g = v.os[n], c = g.userData.corps; g.visible = o.etat !== 'cache'; if (!g.visible) return;
+        if (o.etat === 'roche') { g.position.y = HAUT - (o.t === 'vert' ? 0.62 * o.k : o.t === 'carapace' ? 0.3 * o.k : 0.12 * o.k); return; }
+        if (!g.userData.tombe) { g.userData.tombe = 0.001; g.userData.y0 = Math.max(0.5, g.position.y); }
+        if (g.userData.tombe < 1) { g.userData.tombe = Math.min(1, g.userData.tombe + dt / 0.42); const u = g.userData.tombe; g.position.y = u < 0.6 ? g.userData.y0 * (1 - (u / 0.6) ** 2) : Math.sin((u - 0.6) / 0.4 * Math.PI) * 0.14; }
+        else if (!v.eveil) g.position.y = 0;
+        if (v.eveil > 0) { // la bête s'éveille : les os rougeoient, ondulent, puis retombent en paix
+          const u = Math.min(1, v.eveil / BT.reveil), fo = Math.sin(u * Math.PI);
+          if (!v.allume) for (const gg of v.os) { gg.traverse((m) => { if (m.material === matOs) m.material = matEveil; }); for (const y of gg.userData.corps.userData.yeux) y.visible = true; }
+          g.position.y = fo * (0.35 + 0.25 * Math.sin(t * 5 - o.u * 1.2)); c.rotation.z = fo * 0.14 * Math.sin(t * 6 - o.u); if (o.t === 'aile' || o.t === 'doigts') g.position.y += fo * 0.5 * (1 + Math.sin(t * 7));
+          if (u < 1 && Math.random() < dt * 1.6) V.jaillir(o.x, 0.6, o.y, DS.eveil, 0.4);
+        }
+      });
+      if (v.eveil > 0) v.allume = true;
+    }
+    for (let k = volants.length - 1; k >= 0; k--) {
+      const q = volants[k]; q.t += dt; const u = q.t, e = 1 - (1 - Math.min(1, u / 0.45)) ** 3, j = S.joueurs.find((p) => p.id === q.id) || S.joueur;
+      let x = q.x, z = q.y, y = 0.4 + e * 1.5 + Math.sin(u * 3) * 0.06, s = 1.25 * e;
+      if (u > 1.9) { const w = Math.min(1, (u - 1.9) / 0.5) ** 2; x += (j.x - x) * w; z += (j.y - z) * w; y += (0.8 - y) * w; s *= 1 - w * 0.8; }
+      q.g.position.set(x, y, z); q.s.scale.set(s, s, 1); q.h.scale.set(2.4 * s, 2.4 * s, 1); if (u > 2.45) { racine.remove(q.g); volants.splice(k, 1); }
+    }
+  });
+
+  // ---------- Les événements : éclats, sons, l'objet qui jaillit ----------
+  const textures = {}, texture = (id) => { if (!textures[id]) { textures[id] = window.Pictos.texture(id, 192); textures[id].encoding = THREE.sRGBEncoding; textures[id].needsUpdate = true; } return textures[id]; };
+  Cd.evenement('farmDecouverte', (e) => {
+    if (e.objet && window.Pictos) {
+      const g = new THREE.Group(), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture(e.objet), transparent: true, depthTest: false, fog: false, toneMapped: false })); s.renderOrder = 20; g.add(s);
+      const h = O.halo(g, '#ffcf6a', 2.6, 0.3); h.material.depthTest = false; racine.add(g); volants.push({ g, s, h, id: e.id, x: e.x, y: e.y, t: 0 }); V.jaillir(e.x, 0.5, e.y, '#ffcf6a', 1.6);
+    }
+    if (e.trace) V.jaillir(e.x, 0.3, e.y, DS.trace, 0.8);
+  });
+  Cd.evenement('farmTrace', (e) => { V.jaillir(e.x, 0.3, e.y, DS.trace, 0.6); if (son()) son().doux(0.9, 0.8); });
+  Cd.evenement('farmOs', (e) => { V.jaillir(e.x, 0.5, e.y, DS.os, 1.4); const s = son(); if (s) { s.filon(); s.pouf(0.7); } });
+  Cd.evenement('farmEveil', () => { const s = son(); if (s) { s.grogne(); s.tambour(0.7, 1.4); } });
+  Cd.evenement('farmCraque', (e) => { for (let k = 0; k < 14; k++) setTimeout(() => V.jaillir(e.x + (Math.random() - 0.5) * 2.4, 0.9, e.y + (Math.random() - 0.5) * 2.4, '#8a7466', 0.6), k * 45); const s = son(); if (s) s.grogne(); });
+  Cd.evenement('farmChute', (e) => { V.exploser(e.x, e.y, e.r); for (let k = 0; k < 10; k++) V.nuage(e.x + (Math.random() - 0.5) * 4, 0.3, e.y + (Math.random() - 0.5) * 4, 0.8); const s = son(); if (s) s.explosion(); });
+  Cd.evenement('impact', (e) => { // le tambour de la battue, quand on frappe à plusieurs
+    const B = S.partie && S.partie.farm && S.partie.farm.battue; if (!B || B.n < 2 || !B.lieu || Math.hypot(B.lieu.x - e.x, B.lieu.y - e.y) > 3) return;
+    const s = son(); if (s && s.peut('battue', 0.3)) s.tambour(0.8 + B.jauge / (B.but || 42) * 0.7, 0.35 + B.jauge / (B.but || 42) * 0.5);
+  });
+  window.FarmVue = { racine };
+})();
+
+</script>
+<script>
+// T-163 : farmer ensemble, à l'écran. La fiche en haut à gauche (la bête qu'on dégage, son squelette dessiné dont les os trouvés
+// s'allument ; ou la page du carnet du biome), le carnet entier (touche K), les repères de la mini-carte, la jauge de la battue
+// au-dessus du mur, les annonces (bannière, grand moment) et les bulles des copains. Lit partie.farm et les événements farm*.
+'use strict';
+(() => {
+  const S = window.Etat, D = window.DONNEES, F = D && D.farm, Cd = window.Cadre, J = window.jeu, V = window.Vue3D;
+  if (!S || !F || !Cd || !J) { window.FarmEcran = null; return; }
+  const BT = F.betes, CA = F.carnet, BA = F.battue, TX = F.textes, hasard = (l) => l[Math.floor(Math.random() * l.length)];
+  const rem = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]), echap = Cd.echap, pic = (id) => (window.Pictos ? window.Pictos.svg(id, { autocollant: false }) : '');
+  const farm = () => S.partie && S.partie.farm, defBete = (b) => BT.liste.find((d) => d.id === b.id), dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const el = (id, cls, parent = document.body) => { const e = document.createElement('div'); e.id = id; if (cls) e.className = cls; parent.append(e); return e; };
+  const hud = el('farm-hud'), carte = el('farm-carte'), jauge = el('farm-jauge'), livre = el('farm-carnet');
+  jauge.innerHTML = '<svg viewBox="-50 -50 100 100"><circle r="40" class="fond"/><circle r="40" class="plein" pathLength="100" transform="rotate(-90)"/></svg><b></b><span></span>'; jauge.hidden = livre.hidden = true;
+  let avis = null;
+
+  // ---------- Le squelette dessiné : les os trouvés s'allument ; tant que la bête n'a pas de nom, on ne voit que ceux-là ----------
+  const FORMES = { vert: '<path d="M-.15-.75Q.35 0-.15.75M.2-.7Q.6 0 .2.7M-.4 0H.5"/>', queue: '<path d="M.5 0L-1 0M.2-.18V.18M-.2-.14V.14"/>', patte: '<path d="M-.5 0H.5M.5 0L1-.3M.5 0H1.1M.5 0L1 .3"/>', aile: '<path d="M-.7 0H.7"/><circle cx="-.7" r=".13"/><circle cx=".7" r=".13"/>', doigts: '<path d="M0 0L1.3-.55M0 0H1.5M0 0L1.3.55"/>',
+    carapace: '<ellipse class="p" rx=".95" ry="1.1"/>', pince: '<path d="M-.3 0H.4M.4 0L1-.25M.4 0L1 .25"/>',
+    craneVer: '<circle r=".62" class="p"/><path d="M.5-.45L.95-.3M.65 0H1.05M.5.45L.95.3"/>', craneTaupe: '<path class="p" d="M-.5-.5Q.3-.6 1.2 0Q.3.6-.5.5Q-.7 0-.5-.5Z"/>', craneSouris: '<path class="p" d="M-.4-.4L-.5-.95L.1-.5Q.7-.2.7 0Q.7.2.1.5L-.5.95L-.4.4Z"/>',
+    craneSerpent: '<path class="p" d="M-.6-.35Q.4-.5 1.1 0Q.4.5-.6.35Z"/>', craneDragon: '<path class="p" d="M-.5-.45L-.9-.9L-.2-.5H1.2V.5H-.2L-.9.9L-.5.45Z"/>', craneCrabe: '<ellipse class="p" rx=".35" ry=".5"/><path d="M.2-.25L.6-.35M.2.25L.6.35"/>' };
+  function dessin(b, tout = false) {
+    const d = defBete(b), us = d.os.map((o) => o[1]), vs = d.os.map((o) => Math.abs(o[2])), l = Math.max(...us) - Math.min(...us) + 2.6, h = Math.max(3.4, Math.max(...vs) * 2 + 2.2), x0 = Math.min(...us) - 1.5;
+    const s = b.os.map((o) => { const on = tout || o.etat === 'sol', a = d.ondule ? (o.a - b.a) * 180 / Math.PI : o.r;
+      return `<g class="${on ? 'on' : b.nommee ? 'off' : 'cache'}" transform="translate(${o.u} ${o.v}) rotate(${a.toFixed(0)}) scale(${o.k})">${FORMES[o.t] || FORMES.vert}</g>`; }).join('');
+    return `<svg class="farm-bete" viewBox="${x0} ${-h / 2} ${l} ${h}">${s}</svg>`;
+  }
+  const presents = (b) => S.joueurs.filter((j) => j.actif && b.os.some((o) => Math.hypot(o.x - j.x, o.y - j.y) < BT.rayon)).length;
+
+  // ---------- La fiche ----------
+  function fiche(f) {
+    const m = S.joueur; let h = '';
+    const b = f.betes.filter((q) => q.vue && !(q.finie && q.eveil >= BT.reveil)).sort((p, q) => dist(p, m) - dist(q, m))[0];
+    if (b && dist(b, m) < 30 && !b.nommee && !b.os.some((o) => o.etat === 'sol')) h += `<div class="fh-carte fh-mince"><b>${TX.inconnue}</b><span>${TX.degager}</span></div>`; // rien de dégagé : le dessin serait vide
+    else if (b && dist(b, m) < 30) {
+      const n = b.os.filter((o) => o.etat === 'sol').length, g = presents(b), k = 1 + Math.min(BT.aideMax, (g - 1) * BT.aide);
+      h += `<div class="fh-carte"><div class="fh-haut"><b>${b.nommee ? defBete(b).nom : TX.inconnue}</b><span>${rem(TX.os, { n, t: b.os.length })}</span></div>${dessin(b)}${g > 1 ? `<div class="fh-plus">${rem(TX.aide, { n: g, k: String(k).replace('.', ',') })}</div>` : ''}</div>`;
+    } else if (f.traces.some((t) => { const q = f.betes.find((x) => x.id === t.bete); return q && !q.vue && dist(t, m) < 14; })) h += `<div class="fh-carte fh-mince"><b>${TX.fiche}</b><span>${TX.suivre}</span></div>`;
+    else {
+      const k = Math.min(2, Math.max(0, m.biome || 0)), P = CA.pages[k], n = P.objets.filter(([q]) => f.carnet.trouves.includes(q)).length, cote = frappeCote();
+      h += `<div class="fh-carte"><div class="fh-haut"><b>${n ? P.nom : TX.carnet}</b><span>${n} sur ${P.objets.length}</span></div><div class="fh-cases">${P.objets.map(([q]) => `<i class="${f.carnet.trouves.includes(q) ? 'on' : ''}">${pic(q)}</i>`).join('')}</div>${S.joueurs.length > 1 ? `<div class="${cote ? 'fh-plus' : 'fh-moins'}">${cote ? TX.flair : TX.seul}</div>` : ''}<div class="fh-moins">${TX.ouvrir}</div></div>`;
+    }
+    if (avis) h += `<div class="fh-carte fh-trouve"><i>${pic(avis.objet)}</i><span><small>${avis.moi ? TX.toi : rem(TX.autre, { nom: echap(avis.nom) })}</small><b>${echap(avis.titre)}</b><em>${echap(avis.sous)}</em></span></div>`;
+    return h;
+  }
+  const frappeCote = () => { const R = window.FarmRegles; if (!R) return false; const m = S.joueur, t = S.partie.temps, ids = new Set(R.coups.filter((c) => t - c.t <= CA.duree && Math.hypot(c.x - m.x, c.y - m.y) <= CA.rayon).map((c) => c.id)); return ids.size > 1; };
+
+  // ---------- Le carnet entier (K) : un grand écran du camp, comme l'atelier et l'arbre (ateliers.css : la plaque, le métal, la lueur) ----------
+  // Une famille par biome, quatre plaques : l'or pour un objet trouvé, le métal sombre pour celui qui manque ; sous la famille, le bonus de la page.
+  const LIVRE = '<svg viewBox="-30 -30 60 60"><path d="M-24-18Q-12-23 0-17V21Q-12 15-24 20Z" fill="#7a3b1c" stroke="#140a04" stroke-width="2.4" stroke-linejoin="round"/><path d="M24-18Q12-23 0-17V21Q12 15 24 20Z" fill="#8f4722" stroke="#140a04" stroke-width="2.4" stroke-linejoin="round"/><path d="M-20-14Q-10-18-2-14V15Q-10 11-20 15ZM20-14Q10-18 2-14V15Q10 11 20 15Z" fill="#f4e6c6" stroke="#140a04" stroke-width="1.6"/><path d="M-16-7H-6M-16-2H-6M-16 3H-8M6-7H16M6-2H16M8 3H16" stroke="#a5835a" stroke-width="1.6" stroke-linecap="round"/><circle cx="11" cy="9" r="3" fill="#f2a93b" stroke="#140a04" stroke-width="1.2"/></svg>';
+  const IU = () => J.interface, grandOk = () => !!(IU() && IU().ouvrirGrand && IU().calqueEcrans);
+  let ecranLivre = null;
+  function htmlLivre(f) {
+    const n = f.carnet.trouves.length, total = CA.pages.reduce((s, P) => s + P.objets.length, 0), x = IU().croix ? IU().croix() : `<button class="fc-x" data-f>${TX.fermer}</button>`;
+    return `<div class="panneau ombre-cadre"><div class="at-entete"><span class="at-embleme"><span class="lueur l-or"></span>${LIVRE}</span><div class="at-titre">${echap(TX.carnet)}</div><div class="at-reserve"><span class="n">${n}</span><span class="doux">${echap(rem(TX.surTotal, { t: total }))}</span></div>${x}</div><div class="filet"></div>
+      <div class="fc-familles">${CA.pages.map((P, k) => { const m = P.objets.filter(([q]) => f.carnet.trouves.includes(q)).length, fini = f.carnet.finies.includes(P.id);
+        return `<div class="fc-famille${fini ? ' fini' : ''}"><div class="at-tete">${echap(m ? P.nom : TX.lieu[k])}<span class="fc-compte">${m} / ${P.objets.length}</span></div><div class="fc-plaques">${P.objets.map(([q, nom, t]) => { const on = f.carnet.trouves.includes(q);
+          return `<div class="at-carte ${on ? 'm-or fait' : 'm-sombre bloque'}"><span class="at-dedans"><span class="at-halo"><span class="lueur ${on ? 'l-or' : 'l-sombre'}"></span><span class="at-dessin">${pic(q)}</span></span><span class="at-nom">${on ? echap(nom) : '?'}</span><span class="at-effet">${echap(on ? t : TX.inconnu)}</span></span></div>`; }).join('')}</div>
+          <div class="fc-bonus">${fini ? '✓ ' : ''}${echap(P.bonus)}</div></div>`; }).join('')}</div></div>`;
+  }
+  function dessinerLivre() {
+    const f = farm(); if (!f) return;
+    if (grandOk()) {
+      if (!ecranLivre) {
+        const noeud = document.createElement('div'); noeud.className = 'grand at at-carnet ecran'; IU().calqueEcrans.append(noeud);
+        noeud.addEventListener('click', (e) => { if (e.target.closest('[data-fermer]')) IU().fermer(); });
+        ecranLivre = { noeud, cle: '', maj() { const g = farm(); if (!g) return; const c = g.carnet.trouves.join() + '|' + g.carnet.finies.join(); if (c === this.cle) return; this.cle = c; noeud.innerHTML = htmlLivre(g); } };
+      }
+      ecranLivre.cle = ''; ecranLivre.maj(); return;
+    }
+    livre.innerHTML = htmlLivre(f).replace('class="panneau ombre-cadre"', 'class="fc-livre"');
+  }
+  const livreOuvert = () => (grandOk() ? !!ecranLivre && IU().ecran === ecranLivre : !livre.hidden);
+  function ouvrir(v = !livreOuvert()) {
+    if (grandOk()) { dessinerLivre(); if (v) IU().ouvrirGrand(ecranLivre); else if (IU().ecran === ecranLivre) IU().fermer(); return; }
+    if (v) dessinerLivre(); livre.hidden = !v;
+  }
+  livre.addEventListener('click', (e) => { if (e.target === livre || e.target.closest('[data-f], [data-fermer]')) ouvrir(false); });
+  window.addEventListener('keydown', (e) => {
+    if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if ((window.Touches ? window.Touches.est(e, 'carnet') : e.code === CA.touche) && !e.repeat && J.partieLancee && farm() && !document.body.classList.contains('taniere')) { ouvrir(); e.stopPropagation(); }
+    else if (!livre.hidden && e.code === 'Escape') { ouvrir(false); e.stopPropagation(); }
+  }, true);
+
+  // ---------- Chaque image : la fiche, les repères de la mini-carte, la jauge ----------
+  let tFiche = 0;
+  Cd.avantImage((dt) => {
+    const f = farm(); if (!f) { hud.innerHTML = carte.innerHTML = ''; jauge.hidden = true; return; }
+    if (avis && (avis.t -= dt) <= 0) avis = null;
+    // La jauge : au-dessus du mur battu, dès qu'elle monte un peu.
+    const B = f.battue, p = B.lieu && (B.jauge > BA.montre || B.chute) ? Cd.ecranDe(B.lieu.x, 2, B.lieu.y) : null; jauge.hidden = !p;
+    if (p) { const but = B.but || BA.but; jauge.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%)${B.chute ? ` rotate(${(Math.random() - 0.5) * 14}deg) scale(1.15)` : ''}`;
+      jauge.className = B.chute ? 'craque' : B.n > 1 ? 'ensemble' : ''; jauge.querySelector('.plein').style.strokeDasharray = `${Math.min(100, B.jauge / but * 100).toFixed(1)} 100`;
+      jauge.querySelector('b').textContent = B.n > 1 ? '×' + B.n : ''; jauge.querySelector('span').textContent = B.chute || B.n > 1 ? '' : TX.seulJauge; }
+    if ((tFiche -= dt) > 0) return; tFiche = 0.15;
+    const h = fiche(f); if (hud.dataset.h !== h) { hud.dataset.h = h; hud.innerHTML = h; }
+    // Les repères : les bêtes vues (un os) et les empreintes qui mènent à une bête pas encore vue.
+    const mc = document.getElementById('carte'); if (!mc) return; const r = mc.getBoundingClientRect(), dpr = devicePixelRatio || 1, k = Math.max(3, Math.round(D.carte.taille * dpr / D.carte.cote)) / dpr;
+    Object.assign(carte.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    const dem = r.width / 2, bord = dem - 14, m = S.joueur, pos = (x, y) => { let a = (x - m.x) * k, b = (y - m.y) * k; const s = Math.max(Math.abs(a), Math.abs(b)) / bord; if (s > 1) { a /= s; b /= s; } return `left:${(dem + a).toFixed(0)}px;top:${(dem + b).toFixed(0)}px`; };
+    const reps = [...f.betes.filter((b) => b.vue && !b.finie).map((b) => `<span class="rep os" style="${pos(b.x, b.y)}"><svg viewBox="-8 -8 16 16"><path d="M-4-2.4a2 2 0 1 0-2 2.4a2 2 0 1 0 2 2.4H4a2 2 0 1 0 2-2.4a2 2 0 1 0-2-2.4Z"/></svg></span>`),
+      ...f.traces.filter((t) => { const b = f.betes.find((x) => x.id === t.bete); return b && !b.vue; }).map((t) => `<span class="rep trace" style="${pos(t.x, t.y)}"></span>`)].join('');
+    if (carte.dataset.h !== reps) { carte.dataset.h = reps; carte.innerHTML = reps; }
+  });
+
+  // ---------- Les annonces ----------
+  const bulles = (j) => { if (V && j) V.bulle(j.id, hasard(TX.bulles.trouve), '', 2); for (const b of S.joueurs) if (b !== j && b !== S.joueur && b.actif && Math.random() < 0.6) setTimeout(() => V && V.bulle(b.id, hasard(TX.bulles.venir), '', 1.6), 500 + Math.random() * 900); };
+  Cd.evenement('farmDecouverte', (e) => {
+    const j = S.joueurs.find((q) => q.id === e.id), moi = !j || j === S.joueur, son = J.menu.son;
+    if (e.objet) { avis = { objet: e.objet, nom: j ? j.nom : '', moi, titre: e.titre.replace(/^[^:]*: /, ''), sous: e.sous, t: 5.5 }; if (son) son.carillon(0.9); if (livreOuvert()) dessinerLivre(); }
+    else { J.annoncer(moi || !j ? e.titre : `${j.nom} : ${e.titre}`, e.sous); if (son) son.decouverte(); }
+    if (!moi) bulles(j);
+  });
+  function grand(html, titre, texte, qui) {
+    J.grandMoment({ titre, apres: `<b style="font:700 30px/1.1 'Alegreya Sans',sans-serif;-webkit-text-stroke:0">${echap(texte)}</b>`, qui });
+    const p = document.querySelector('#grand-moment .picto'); if (p) p.innerHTML = html;
+    const son = J.menu.son; if (son) { son.gong(); son.palier(); }
+  }
+  Cd.evenement('farmPouvoir', (e) => {
+    const f = farm(), b = f && f.betes.find((q) => q.id === e.bete); if (!b) return; const d = defBete(b);
+    grand(dessin(b, true), d.nom, d.texte, rem(TX.pouvoirDe, { pouvoir: d.pouvoir }));
+    for (const j of S.joueurs) if (j.actif && V) { V.jaillir(j.x, 1, j.y, BT.dessin.eveil, 1.6); setTimeout(() => V.bulle(j.id, hasard(TX.bulles.joie), 'court', 2), 300 + Math.random() * 600); }
+  });
+  Cd.evenement('farmPage', (e) => { const P = CA.pages.find((q) => q.id === e.page); if (!P) return; setTimeout(() => grand(P.objets.map(([q]) => `<span class="farm-objet">${pic(q)}</span>`).join(''), P.nom, P.bonus, TX.page), 1800); if (livreOuvert()) dessinerLivre(); });
+  Cd.evenement('farmCraque', () => J.annoncer(TX.craque, ''));
+  window.FarmEcran = { ouvrir, dessin };
 })();
 
 </script>
